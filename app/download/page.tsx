@@ -61,7 +61,7 @@ export default function DownloadPage() {
 
           <div className="flex flex-wrap items-center justify-center gap-4 mt-8">
             <a 
-              href="/downloads/apex-resolve.apk" 
+              href="https://ytped3i4in3amdcz.public.blob.vercel-storage.com/downloads/apex-resolve.apk?download=1" 
               download="apex-resolve.apk" 
               className="btn btn-primary text-base font-semibold px-6 py-3 shadow-lg shadow-orange-950/30 hover:scale-[1.02] transition-transform"
             >
@@ -69,7 +69,7 @@ export default function DownloadPage() {
               Download Android APK
             </a>
             <a 
-              href="/downloads/apex-resolve-ios.zip" 
+              href="https://ytped3i4in3amdcz.public.blob.vercel-storage.com/downloads/apex-resolve-ios.zip?download=1" 
               download="apex-resolve-ios.zip" 
               className="btn btn-outline text-base font-semibold px-6 py-3 hover:scale-[1.02] transition-transform"
             >
@@ -105,12 +105,12 @@ export default function DownloadPage() {
             <div className="flex flex-col sm:flex-row gap-4 w-full md:w-auto">
               <div className="bg-[#101618] border border-[#344042] rounded-xl p-4 min-w-[240px]">
                 <span className="text-xs font-mono text-[#ffad79] uppercase block mb-1">Primary Judge Account</span>
-                <div className="font-mono text-sm text-[#f3f4ef] select-all font-semibold">demo@apexresolve.com</div>
+                <div className="font-mono text-sm text-[#f3f4ef] select-all font-semibold">apexdemo@zalvik.in</div>
                 <div className="font-mono text-xs text-[#adb8b7] mt-1 select-all">Password: <span className="text-[#f3f4ef]">Password123!</span></div>
               </div>
               <div className="bg-[#101618] border border-[#344042] rounded-xl p-4 min-w-[240px]">
                 <span className="text-xs font-mono text-[#adb8b7] uppercase block mb-1">Secondary Tester Account</span>
-                <div className="font-mono text-sm text-[#f3f4ef] select-all font-semibold">test@apexresolve.com</div>
+                <div className="font-mono text-sm text-[#f3f4ef] select-all font-semibold">apextest@zalvik.in</div>
                 <div className="font-mono text-xs text-[#adb8b7] mt-1 select-all">Password: <span className="text-[#f3f4ef]">Password123!</span></div>
               </div>
             </div>
@@ -155,7 +155,7 @@ export default function DownloadPage() {
             </div>
 
             <a 
-              href="/downloads/apex-resolve.apk" 
+              href="https://ytped3i4in3amdcz.public.blob.vercel-storage.com/downloads/apex-resolve.apk?download=1" 
               download="apex-resolve.apk" 
               className="btn btn-primary w-full py-3 font-semibold flex items-center justify-center gap-2"
             >
@@ -200,7 +200,7 @@ export default function DownloadPage() {
             </div>
 
             <a 
-              href="/downloads/apex-resolve-ios.zip" 
+              href="https://ytped3i4in3amdcz.public.blob.vercel-storage.com/downloads/apex-resolve-ios.zip?download=1" 
               download="apex-resolve-ios.zip" 
               className="btn btn-outline w-full py-3 font-semibold flex items-center justify-center gap-2 border-[#52605f] text-[#f3f4ef] hover:border-[#ffad79]"
             >

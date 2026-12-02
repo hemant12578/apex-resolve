@@ -1,5 +1,6 @@
 'use server';
-import {dismissCommunity} from './nexconn';
+import {dismissCommunity,acceptDirectByUsers} from './nexconn';
+import {verifyAcceptToken} from './contact-access';
 import {redirect} from 'next/navigation';
 import {headers} from 'next/headers';
 import {revalidatePath} from 'next/cache';
@@ -127,8 +128,17 @@ export async function mutate(f:FormData){
         destination=back+'?invitation='+encodeURIComponent(token);
       }else if(op==='role'){await rpc('set_member_role',{p_workspace_id:wid,p_user_id:uid(f,'member'),p_role:field(f,'role')});}else await rpc('update_workspace',{p_workspace_id:wid,p_name:title(f,100),p_description:description(f)});
     }else if(op==='accept'){
-      const token=z.string().min(20).max(200).parse(field(f,'token'));
-      back='/invite/'+encodeURIComponent(token);const id=await rpc('accept_invitation',{p_token:token});destination='/workspaces/'+id;
+      const rawToken=field(f,'token');
+      if(rawToken.startsWith('dm_')){
+        back='/invite/'+encodeURIComponent(rawToken);
+        const verified=verifyAcceptToken(rawToken);
+        if(!verified)throw new Error('This chat accept link is invalid or has expired.');
+        const accepted=await acceptDirectByUsers(user.id,verified.owner);
+        destination='/communication?tab=chats&peer='+encodeURIComponent(accepted.peerId);
+      }else{
+        const token=z.string().min(20).max(200).parse(rawToken);
+        back='/invite/'+encodeURIComponent(token);const id=await rpc('accept_invitation',{p_token:token});destination='/workspaces/'+id;
+      }
     }else{
       const issue=uid(f,'issue');back='/issues/'+issue;
       const {data:access,error:denied}=await client.rpc('can_access_issue',{p_issue_id:issue});

@@ -10,6 +10,7 @@ import 'package:app/profile_screen.dart';
 import 'package:app/resolution_screens.dart';
 import 'package:app/session.dart';
 import 'package:app/theme.dart';
+import 'package:app/ui.dart';
 import 'package:app/user_discovery.dart';
 import 'package:app/workspace_management.dart';
 import 'package:app/workspace_routes.dart';
@@ -459,5 +460,55 @@ void main() {
     await LocalVault.remove('chat_messages_$channelId');
     final afterRemove = await LocalVault.read('chat_messages_$channelId');
     expect(afterRemove, isNull);
+  });
+
+  testWidgets('WhatsApp-style unread count badge displays and clears on markChannelRead', (tester) async {
+    NotificationService.instance.setChannelUnread(
+      'd11111111111111111111111111111111',
+      3,
+      peerId: '11111111-1111-1111-1111-111111111111',
+    );
+    expect(NotificationService.instance.totalChatUnread, 3);
+    expect(
+      NotificationService.instance.unreadForPath('/communication?tab=chats&peer=11111111-1111-1111-1111-111111111111'),
+      3,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          bottomNavigationBar: ApexNavBar(
+            index: 0,
+            onTap: (_) {},
+            chatsBadgeCount: NotificationService.instance.totalChatUnread,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('3'), findsOneWidget);
+
+    await NotificationService.instance.markChannelRead('d11111111111111111111111111111111');
+    expect(NotificationService.instance.totalChatUnread, 0);
+  });
+
+  testWidgets('UserDiscoveryScreen exposes Accept link action and PIN rate limit notice', (tester) async {
+    const channel = MethodChannel('apex/session');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'api') {
+        final args = call.arguments as Map?;
+        if (args?['path']?.toString().startsWith('/api/mobile/users') == true) {
+          return '{"items":[],"hasMore":false}';
+        }
+      }
+      return '{}';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await tester.pumpWidget(const MaterialApp(home: UserDiscoveryScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Accept link'), findsOneWidget);
+    expect(find.byTooltip('Copy my accept link'), findsOneWidget);
   });
 }

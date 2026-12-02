@@ -853,21 +853,57 @@ class _ResolutionDetailScreenState extends State<ResolutionDetailScreen> {
                                 Text(e['description'] as String? ?? '', style: const TextStyle(fontSize: 13.5)),
                                 if (e['value'] != null) ...[
                                   const SizedBox(height: 6),
-                                  InkWell(
-                                    onTap: () {
-                                      final val = e['value'] as String;
-                                      if (val.startsWith('http')) {
-                                        launchUrl(Uri.parse(val), mode: LaunchMode.externalApplication);
-                                      }
-                                    },
-                                    child: Text(
-                                      e['value'] as String,
-                                      style: const TextStyle(
-                                        color: ApexColors.cyan,
-                                        fontSize: 12,
-                                        decoration: TextDecoration.underline,
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: InkWell(
+                                          onTap: () {
+                                            final val = e['value'] as String;
+                                            final url = val.startsWith('http')
+                                                ? val
+                                                : 'https://apex-resolve-one.vercel.app/api/evidence/${e['id']}';
+                                            launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+                                          },
+                                          child: Text(
+                                            e['kind'] == 'file'
+                                                ? (e['value'] as String).split('/').last
+                                                : e['value'] as String,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: ApexColors.cyan,
+                                              fontSize: 12,
+                                              decoration: TextDecoration.underline,
+                                            ),
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                      if (e['kind'] == 'file')
+                                        TextButton.icon(
+                                          onPressed: () async {
+                                            final fname = (e['value'] as String).split('/').last;
+                                            try {
+                                              await ApexApiClient.downloadMedia(
+                                                url: '/api/evidence/${e['id']}',
+                                                fileName: fname,
+                                              );
+                                              if (context.mounted) {
+                                                ScaffoldMessenger.of(context).showSnackBar(
+                                                  SnackBar(content: Text('Saved $fname')),
+                                                );
+                                              }
+                                            } catch (err) {
+                                              if (context.mounted) {
+                                                ScaffoldMessenger.of(context).showSnackBar(
+                                                  SnackBar(content: Text('Download failed: $err')),
+                                                );
+                                              }
+                                            }
+                                          },
+                                          icon: const Icon(Icons.download_rounded, size: 16),
+                                          label: const Text('Download', style: TextStyle(fontSize: 12)),
+                                        ),
+                                    ],
                                   ),
                                 ],
                               ],

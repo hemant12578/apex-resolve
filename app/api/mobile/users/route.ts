@@ -46,15 +46,12 @@ export async function GET(req: Request) {
     }
 
     // Fetch contact statuses for current user
-    const peerIds = members.map(m => m.id);
-    const contacts = peerIds.length
-      ? rows(
-          await client
-            .from('contact_requests')
-            .select('id,sender,recipient,status')
-            .or(`sender.eq.${user.id},recipient.eq.${user.id}`)
-        )
-      : [];
+    const contacts = rows(
+      await client
+        .from('contact_requests')
+        .select('id,sender,recipient,status')
+        .or(`sender.eq.${user.id},recipient.eq.${user.id}`)
+    );
 
     const contactMap = new Map<string, {id: string; status: string; incoming: boolean}>();
     for (const c of contacts) {
@@ -64,6 +61,18 @@ export async function GET(req: Request) {
         status: c.status,
         incoming: c.recipient === user.id,
       });
+    }
+
+    // Ensure accepted/pending contacts appear even when users do not share a workspace yet.
+    if ((!term || term === '@') && page === 1 && contacts.length) {
+      const seen = new Set(members.map(m => m.id));
+      const missingPeers = Array.from(contactMap.keys()).filter(pid => !seen.has(pid));
+      if (missingPeers.length) {
+        const extraProfiles = rows(
+          await directory.from('profiles').select('id,display_name').in('id', missingPeers)
+        );
+        members = [...extraProfiles, ...members];
+      }
     }
 
     const items = members.map(m => {

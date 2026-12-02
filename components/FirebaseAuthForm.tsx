@@ -3,10 +3,8 @@ import {useState,type FormEvent} from 'react';
 import {
   createUserWithEmailAndPassword,
   GoogleAuthProvider,
-  sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
-  signOut,
   updateProfile,
 } from 'firebase/auth';
 import {firebaseAuth} from '@/lib/firebase-client';
@@ -27,7 +25,6 @@ function friendly(error:unknown){
 export default function FirebaseAuthForm({signup}:{signup:boolean}){
   const router=useRouter();
   const [error,setError]=useState('');
-  const [notice,setNotice]=useState('');
   const [busy,setBusy]=useState(false);
   const [show,setShow]=useState(false);
   const [username,setUsername]=useState('');
@@ -35,7 +32,6 @@ export default function FirebaseAuthForm({signup}:{signup:boolean}){
   async function finish(){
     const auth=firebaseAuth();const user=auth.currentUser;
     if(!user)throw new Error('Sign-in did not complete. Try again.');
-    if(!user.emailVerified){await signOut(auth);throw new Error('Verify your email using the Firebase email, then sign in.');}
     const displayName=(user.displayName||username||'').trim();
     const response=await fetch('/api/auth/firebase',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({idToken:await user.getIdToken(true),displayName})});
     const result=await response.json() as {error?:string;firstLogin?:boolean;destination?:string};
@@ -44,7 +40,7 @@ export default function FirebaseAuthForm({signup}:{signup:boolean}){
   }
 
   async function emailSubmit(event:FormEvent<HTMLFormElement>){
-    event.preventDefault();setError('');setNotice('');
+    event.preventDefault();setError('');
     const form=new FormData(event.currentTarget);
     const email=String(form.get('email')||'').trim();
     const password=String(form.get('password')||'');
@@ -56,9 +52,7 @@ export default function FirebaseAuthForm({signup}:{signup:boolean}){
       if(signup){
         const {user}=await createUserWithEmailAndPassword(auth,email,password);
         if(chosen)await updateProfile(user,{displayName:chosen});
-        await sendEmailVerification(user);
-        await signOut(auth);
-        setNotice('Account created. Firebase sent a verification link — open it, then sign in with your username ready.');
+        await finish();
       }else{
         await signInWithEmailAndPassword(auth,email,password);
         await finish();
@@ -67,7 +61,7 @@ export default function FirebaseAuthForm({signup}:{signup:boolean}){
   }
 
   async function google(){
-    setError('');setNotice('');setBusy(true);
+    setError('');setBusy(true);
     try{await signInWithPopup(firebaseAuth(),new GoogleAuthProvider());await finish();}
     catch(e){setError(friendly(e));}finally{setBusy(false);}
   }
@@ -83,6 +77,5 @@ export default function FirebaseAuthForm({signup}:{signup:boolean}){
     <div className="auth-or"><span>or</span></div>
     <button type="button" onClick={google} disabled={busy} className="btn btn-outline auth-google-btn"><span className="google-g" aria-hidden="true">G</span> Continue with Google</button>
     {error&&<div className="error" role="alert">{error}</div>}
-    {notice&&<div className="notice" role="status">{notice}</div>}
   </>;
 }

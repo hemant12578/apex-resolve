@@ -2,9 +2,14 @@
 
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { Message } from '@nexconn/chat';
-import { CheckCheck, MessageCircle, Send, Search, X, Smile, Paperclip, Zap, ArrowUpRight } from 'lucide-react';
+import { CheckCheck, Image as ImageIcon, MessageCircle, Send, Search, X, Smile, Paperclip, Zap, ArrowUpRight } from 'lucide-react';
 import Link from 'next/link';
 import { z } from 'zod';
+import {
+  clearUnreadForChannel,
+  ensureSharedConnection,
+  setActiveChatChannel,
+} from '@/lib/nexconn-client';
 import ChatBubble from './ChatBubble';
 import MessageIssue from './MessageIssue';
 import {useRoomTranscript} from './RoomTranscript';
@@ -23,14 +28,20 @@ const quickReplies=[
   {label:'Retest ready',text:'Retest is ready for verification.'},
   {label:'Fixed',text:'Fixed and verified on staging.'}
 ];
-let initialized=false;
-// Serialize connect/disconnect for the SDK singleton across rapid route changes.
-let lifecycle=Promise.resolve();
-function schedule(operation:()=>Promise<void>) {
-  const result=lifecycle.then(operation);
-  lifecycle=result.catch(()=>{});
-  return result;
+
+function fileToBase64(file:File):Promise<string>{
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>{
+      const raw=String(reader.result||'');
+      const idx=raw.indexOf(',');
+      resolve(idx>=0?raw.slice(idx+1):raw);
+    };
+    reader.onerror=()=>reject(new Error('Could not read file.'));
+    reader.readAsDataURL(file);
+  });
 }
+
 export default function RoomChat({issueId,workspace,destinations,sourcePath,direct=false,community=false,memberNames}:{memberNames?:Record<string,string>;issueId:string;workspace?:string;destinations?:{id:string;name:string}[];sourcePath?:string;direct?:boolean;community?:boolean}) {
   const [retry,setRetry]=useState(0);
   return <ChatConnection key={issueId+retry} memberNames={memberNames} community={community} direct={direct} workspace={workspace} destinations={destinations} sourcePath={sourcePath} issueId={issueId} retry={()=>setRetry(r=>r+1)}/>;
@@ -42,13 +53,14 @@ function ChatConnection({issueId,retry,workspace,destinations,sourcePath,direct,
   const [searchOpen,setSearchOpen]=useState(false);
   const [search,setSearch]=useState('');
   const [reply,setReply]=useState<Entry|null>(null);
-  const [draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[loadingHistory,setLoadingHistory]=useState(false);
+  const [draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[uploading,setUploading]=useState(false),[loadingHistory,setLoadingHistory]=useState(false);
   const [emojiOpen,setEmojiOpen]=useState(false),[quickOpen,setQuickOpen]=useState(false),[attachOpen,setAttachOpen]=useState(false);
   const [receipts,setReceipts]=useState<Record<string,number>>({});
   const [failedSend,setFailedSend]=useState(false);
   const followedHash=useRef('');
   const historyAnchor=useRef<{id:string;top:number}|null>(null);
   const composer=useRef<HTMLTextAreaElement>(null);
+  const filePicker=useRef<HTMLInputElement>(null);
   const controls=useRef<RoomControls|null>(null), list=useRef<HTMLDivElement>(null), sticky=useRef(true);
   useEffect(()=>{
     const hash=window.location.hash;
@@ -67,23 +79,21 @@ function ChatConnection({issueId,retry,workspace,destinations,sourcePath,direct,
   },[messages,setTranscript]);
   useEffect(()=>{
     const abort=new AbortController();
-    let active=true, disconnect:(()=>Promise<void>)|undefined;
+    let active=true, cleanup:(()=>void)|undefined;
     let pump:ReturnType<typeof setInterval>|undefined;
     async function connect() {
       const response=await fetch('/api/chat/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(community?{communityId:issueId}:direct?{peerId:issueId}:{issueId}),signal:abort.signal});
       const payload=await response.json();
       if(!response.ok) throw Error(typeof payload.error==='string'?payload.error:'Could not connect.');
       const session=sessionSchema.parse(payload);
-      const sdk=await import('@nexconn/chat');
+      const sdk=await ensureSharedConnection(session);
       if(!active) return;
-      if(!initialized){
-        sdk.NCEngine.initialize({appKey:session.appKey,areaCode:sdk.AreaCode[session.region]});
-        sdk.NCEngine.registerCustomMessages([{messageType:'Apex:Workflow',isPersisted:true,isCounted:true}]);
-        initialized=true;
-      }
       const channel=new sdk.GroupChannel(session.channelId), handler=crypto.randomUUID();
+      setActiveChatChannel(session.channelId);
+      const onVis=()=>{ if(document.visibilityState==='visible') void clearUnreadForChannel(session.channelId); };
+      document.addEventListener('visibilitychange',onVis);
       const newQuery=()=>sdk.BaseChannel.createMessagesQuery({channelIdentifier:channel.identifier,startTime:Date.now(),pageSize:50,isAscending:false});
-      let query=newQuery(),connected=false,ready=false;
+      let query=newQuery(),connected=true;const ready=true;
       function ingest(batch:Message[]) {
         if(!active) return;
         const next:Entry[]=[],read:string[]=[];
@@ -105,6 +115,7 @@ function ChatConnection({issueId,retry,workspace,destinations,sourcePath,direct,
           return [...merged.values()].sort((a,b)=>a.time-b.time || a.id.localeCompare(b.id));
         });
         if(read.length && channel instanceof sdk.GroupChannel) void channel.sendReadReceiptResponse(read).catch(()=>{});
+        if(document.visibilityState==='visible') void clearUnreadForChannel(session.channelId);
       }
       async function load() {
         const current=query;
@@ -131,15 +142,13 @@ function ChatConnection({issueId,retry,workspace,destinations,sourcePath,direct,
           }else setStatus(ready?'Reconnecting':'Connecting');
         }
       }));
-      disconnect=async()=>{
+      cleanup=()=>{
+        document.removeEventListener('visibilitychange',onVis);
+        setActiveChatChannel(null);
         sdk.NCEngine.removeMessageHandler(handler);
         sdk.NCEngine.removeConnectionStatusHandler(handler);
-        await sdk.NCEngine.disconnect();
       };
-      const result=await sdk.NCEngine.connect({token:session.token});
-      if(!active) return;
-      if(result.code!==0 || result.data?.userId!==session.userId) throw Error('Nexconn could not authenticate this session. Check the App Key and region.');
-      ready=true; connected=true;setStatus('Connected');
+      setStatus('Connected');
       controls.current={older:load,send:async (text,parent)=>{
         if(!connected) throw Error('Wait for the room to reconnect.');
         const params=parent ? new sdk.SendReferenceMessageParams(sdk.Helper.wrapAsReferenceMessageContent(parent,text)) : new sdk.SendTextMessageParams({text});
@@ -160,15 +169,40 @@ function ChatConnection({issueId,retry,workspace,destinations,sourcePath,direct,
       if(!direct&&!community){void drain();pump=setInterval(()=>void drain(),15000);}
       await load().catch(()=>setError('History could not load. Reconnect to try again.'));
     }
-    void schedule(connect).catch(e=>{if(active){setStatus('Disconnected');setError(e instanceof Error?e.message:'Connection unavailable.');}});
+    void connect().catch(e=>{if(active){setStatus('Disconnected');setError(e instanceof Error?e.message:'Connection unavailable.');}});
     return ()=>{
       active=false;abort.abort();controls.current=null;
       if(pump)clearInterval(pump);
-      void schedule(async()=>{await disconnect?.();});
+      cleanup?.();
     };
   },[issueId,direct,community,memberNames]);
   const term=search.trim().toLocaleLowerCase();
   const visible=term?messages.filter(message=>message.text.toLocaleLowerCase().includes(term)):messages;
+
+  async function handleFileSelect(e:React.ChangeEvent<HTMLInputElement>){
+    const file=e.target.files?.[0];
+    e.target.value='';
+    if(!file||!controls.current||status!=='Connected')return;
+    if(file.size>20971520){setError('Attachment must be 20 MB or less.');return;}
+    setUploading(true);setError('');setAttachOpen(false);
+    try{
+      const base64=await fileToBase64(file);
+      const res=await fetch('/api/mobile/attachments',{
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({fileName:file.name,fileType:file.type||'application/octet-stream',fileBase64:base64}),
+      });
+      const data=await res.json() as {url?:string;error?:string};
+      if(!res.ok||!data.url) throw new Error(data.error||'Upload failed.');
+      const kind=file.type.startsWith('image/')?'image':file.type.startsWith('video/')?'video':'file';
+      await controls.current.send(`[Media:${kind}|${file.name.replaceAll('|','_')}|${data.url}]`);
+    }catch(err){
+      setError(err instanceof Error?err.message:'Could not send file attachment.');
+    }finally{
+      setUploading(false);
+    }
+  }
+
   return <section aria-label="Room conversation" className="panel room-chat wa-chat">
     <div className="chat-heading wa-chat-heading"><h2 className={direct||community?"chat-kind":"room-title"}><MessageCircle size={18}/> {community?'Group chat':direct?'Private chat':'Conversation'}</h2><span className="wa-chat-heading-spacer"/><button type="button" className="chat-search-toggle" aria-expanded={searchOpen} onClick={()=>{setSearchOpen(!searchOpen);setSearch('')}} aria-label="Search messages" title="Search messages"><Search size={18}/></button><small className="chat-connection" data-connected={status==='Connected'} role="status">{status}</small></div>
     {error && <div role="alert" className="chat-alert">{error} <button type="button" onClick={retry}>Reconnect</button></div>}
@@ -194,18 +228,19 @@ function ChatConnection({issueId,retry,workspace,destinations,sourcePath,direct,
       })}
     </div>
     {reply&&<aside className="reply-preview wa-reply" aria-live="polite"><strong>Replying to {reply.sender}</strong><p>{reply.text.slice(0,180)}</p><button type="button" disabled={busy} onClick={()=>setReply(null)} aria-label="Cancel reply"><X size={16}/></button></aside>}
+    <input ref={filePicker} type="file" hidden accept="image/*,video/*,.pdf,.txt,.log,.csv,.zip,.doc,.docx" onChange={handleFileSelect}/>
     <form className="chat-compose wa-composer" onSubmit={async e=>{e.preventDefault();const text=draft.trim();if(!text || busy || status!=='Connected' || !controls.current)return;setError('');setFailedSend(false);setBusy(true);try{await controls.current.send(text,reply?.source);setReply(null);setDraft('');setEmojiOpen(false);setQuickOpen(false);setAttachOpen(false);}catch{setFailedSend(true);}finally{setBusy(false);}}}>
       {emojiOpen&&<div className="wa-emoji-pop" role="group" aria-label="Emoji picker">{emojis.map(emoji=><button key={emoji} type="button" onClick={()=>{setDraft(value=>value+emoji);composer.current?.focus();}} aria-label={'Insert '+emoji}>{emoji}</button>)}</div>}
       {quickOpen&&<div className="wa-quick-pop" role="group" aria-label="Quick replies"><strong>Quick replies</strong>{quickReplies.map(replyText=><button key={replyText.label} type="button" onClick={()=>{setDraft(replyText.text);setQuickOpen(false);composer.current?.focus();}}><Zap size={13}/> {replyText.label}</button>)}</div>}
-      {attachOpen&&<div className="wa-attach-pop" role="group" aria-label="Chat actions">{direct||community?<><Link href="/dashboard?view=resolution&create=issue"><ArrowUpRight size={15}/> Create an issue</Link><Link href="/communication?tab=people#directory-search"><ArrowUpRight size={15}/> Start a new chat</Link></>:<><Link href={'/issues/'+issueId}><ArrowUpRight size={15}/> Open resolution room</Link><Link href={'/issues/'+issueId+'#evidence'}><ArrowUpRight size={15}/> Add evidence</Link></>}</div>}
+      {attachOpen&&<div className="wa-attach-pop" role="group" aria-label="Chat actions"><button type="button" onClick={()=>filePicker.current?.click()} disabled={uploading||status!=='Connected'}><ImageIcon size={15}/> {uploading?'Uploading…':'Send image or file'}</button>{direct||community?<><Link href="/dashboard?view=resolution&create=issue"><ArrowUpRight size={15}/> Create an issue</Link><Link href="/communication?tab=people#directory-search"><ArrowUpRight size={15}/> Start a new chat</Link></>:<><Link href={'/issues/'+issueId}><ArrowUpRight size={15}/> Open resolution room</Link><Link href={'/issues/'+issueId+'#evidence'}><ArrowUpRight size={15}/> Add evidence</Link></>}</div>}
       <div className="wa-compose-tools"><button type="button" onClick={()=>{setEmojiOpen(!emojiOpen);setQuickOpen(false);setAttachOpen(false)}} aria-label="Add emoji" aria-expanded={emojiOpen}><Smile size={20}/></button><button type="button" onClick={()=>{setQuickOpen(!quickOpen);setEmojiOpen(false);setAttachOpen(false)}} aria-label="Quick replies" aria-expanded={quickOpen}><Zap size={19}/></button><button type="button" onClick={()=>{setAttachOpen(!attachOpen);setEmojiOpen(false);setQuickOpen(false)}} aria-label="Chat actions" aria-expanded={attachOpen}><Paperclip size={19}/></button></div>
       <textarea ref={composer} rows={1} onKeyDown={e=>{
         if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){
           e.preventDefault();e.currentTarget.form?.requestSubmit();
         }
-      }} aria-label="Message" maxLength={2000} value={draft} onChange={e=>{setDraft(e.target.value);setFailedSend(false);}} placeholder={direct?"Write a private message…" :community?"Message the community…":"Message the room…"} disabled={status!=='Connected'||busy}/>
-      <button className="wa-send" type="submit" disabled={busy || !draft.trim() || status!=='Connected'} aria-label="Send message"><Send size={19}/> <span>{failedSend?'Retry':'Send'}</span></button>
-      <span className="compose-hint" role="status">{busy?'Sending…':failedSend?'Send unconfirmed. Check the timeline before retrying.':'Enter to send · Shift+Enter for a new line'}</span>
+      }} aria-label="Message" maxLength={2000} value={draft} onChange={e=>{setDraft(e.target.value);setFailedSend(false);}} placeholder={direct?"Write a private message…" :community?"Message the community…":"Message the room…"} disabled={status!=='Connected'||busy||uploading}/>
+      <button className="wa-send" type="submit" disabled={busy || uploading || !draft.trim() || status!=='Connected'} aria-label="Send message"><Send size={19}/> <span>{failedSend?'Retry':'Send'}</span></button>
+      <span className="compose-hint" role="status">{uploading?'Uploading attachment…':busy?'Sending…':failedSend?'Send unconfirmed. Check the timeline before retrying.':'Enter to send · Shift+Enter for a new line'}</span>
     </form>
   </section>;
 }

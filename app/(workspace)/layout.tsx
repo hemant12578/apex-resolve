@@ -2,6 +2,7 @@ import ConversationSidebar from '@/components/ConversationSidebar';
 import WorkspaceNav from '@/components/WorkspaceNav';
 import ModePicker from '@/components/ModePicker';
 import AccountMenu from '@/components/AccountMenu';
+import ChatAlerts from '@/components/ChatAlerts';
 import {homeMode,modes} from '@/lib/modes';
 import {memberHandle} from '@/lib/handles';
 import Link from 'next/link';
@@ -35,5 +36,6 @@ export default async function Layout({children}:{children:React.ReactNode}){
       </header>
       <main id="workspace-main" tabIndex={-1} className="page">{children}</main>
     </div>
+    <ChatAlerts/>
   </div>;
 }

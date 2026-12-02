@@ -72,6 +72,60 @@ import WebKit
       result(urls.first?.path ?? "")
       return
     }
+    if call.method == "downloadMedia" {
+      let args = call.arguments as? [String: Any] ?? [:]
+      let rawUrl = args["url"] as? String ?? ""
+      let rawName = args["fileName"] as? String ?? "apex_attachment"
+      let resolvedUrl = rawUrl.hasPrefix("/") ? URL(string: rawUrl, relativeTo: origin)?.absoluteURL : URL(string: rawUrl)
+      guard let targetUrl = resolvedUrl else {
+        result(FlutterError(code: "DOWNLOAD", message: "Invalid media URL", details: nil))
+        return
+      }
+      let sanitized = rawName.replacingOccurrences(of: "[^A-Za-z0-9._-]", with: "_", options: .regularExpression)
+      let fileName = sanitized.isEmpty ? "apex_file" : sanitized
+      let store = WKWebsiteDataStore.default().httpCookieStore
+      store.getAllCookies { cookies in
+        var request = URLRequest(url: targetUrl)
+        if targetUrl.host == self.origin.host {
+          let scoped = cookies.filter {
+            $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == self.origin.host &&
+            targetUrl.path.hasPrefix($0.path) && ($0.expiresDate ?? .distantFuture) > Date()
+          }
+          for (key, value) in HTTPCookie.requestHeaderFields(with: scoped) {
+            request.setValue(value, forHTTPHeaderField: key)
+          }
+        }
+        URLSession.shared.dataTask(with: request) { data, response, err in
+          guard err == nil, let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), let data = data else {
+            DispatchQueue.main.async {
+              result(FlutterError(code: "DOWNLOAD", message: err?.localizedDescription ?? "Download failed", details: nil))
+            }
+            return
+          }
+          let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+          let dest = docs.appendingPathComponent(fileName)
+          do {
+            try data.write(to: dest, options: .atomic)
+            DispatchQueue.main.async {
+              let vc = UIActivityViewController(activityItems: [dest], applicationActivities: nil)
+              if let root = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .flatMap({ $0.windows })
+                .first(where: { $0.isKeyWindow })?.rootViewController {
+                vc.popoverPresentationController?.sourceView = root.view
+                root.present(vc, animated: true)
+              }
+              result(fileName)
+            }
+          } catch {
+            DispatchQueue.main.async {
+              result(FlutterError(code: "DOWNLOAD", message: error.localizedDescription, details: nil))
+            }
+          }
+        }.resume()
+      }
+      return
+    }
     if call.method == "logout" {
       let store = WKWebsiteDataStore.default().httpCookieStore
       store.getAllCookies { cookies in

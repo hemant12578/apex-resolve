@@ -42,6 +42,42 @@ class ApexApiClient {
     return jsonDecode(raw ?? '{}') as Map<String, dynamic>;
   }
 
+  /// Obtain global inbox chat session and channel directory metadata
+  static Future<Map<String, dynamic>> inboxSession() async {
+    final raw = await _channel.invokeMethod<String>('chat', {'mode': 'inbox'});
+    return jsonDecode(raw ?? '{}') as Map<String, dynamic>;
+  }
+
+  /// Get current user's Contact PIN and shareable 1-tap accept link
+  static Future<Map<String, dynamic>> getContactIdentity() async {
+    final res = await request(path: '/api/mobile/contacts');
+    return (res as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  /// Redeem a 1-tap DM accept link or token
+  static Future<Map<String, dynamic>> redeemAcceptLink(String tokenOrUrl) async {
+    final res = await request(
+      path: '/api/mobile/contacts',
+      method: 'POST',
+      data: {
+        'operation': 'accept_link',
+        'token': tokenOrUrl.trim(),
+      },
+    );
+    return (res as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  /// Download an image or file attachment to the device
+  static Future<String?> downloadMedia({
+    required String url,
+    required String fileName,
+  }) async {
+    return _channel.invokeMethod<String>('downloadMedia', {
+      'url': url,
+      'fileName': fileName,
+    });
+  }
+
   /// Ask Apex AI assistant using the OpenRouter backend
   static Future<Map<String, dynamic>> askApex(List<Map<String, String>> messages) async {
     final res = await request(

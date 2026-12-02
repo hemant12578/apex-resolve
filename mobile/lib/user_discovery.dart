@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api_client.dart';
 import 'local_storage.dart';
 import 'native_chat.dart';
+import 'notification_service.dart';
 import 'theme.dart';
 import 'ui.dart';
 
@@ -199,7 +201,7 @@ class _UserDiscoveryScreenState extends State<UserDiscoveryScreen> {
           loadUsers(searchCtrl.text.trim());
         } else if (res['invalidPin'] == true && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('That PIN did not match.')),
+            SnackBar(content: Text(res['error']?.toString() ?? 'That PIN did not match.')),
           );
         }
       } catch (e) {
@@ -224,6 +226,74 @@ class _UserDiscoveryScreenState extends State<UserDiscoveryScreen> {
     } catch (_) {}
   }
 
+  Future<void> copyMyAcceptLink() async {
+    try {
+      final info = await ApexApiClient.getContactIdentity();
+      final link = info['acceptUrl']?.toString() ?? '';
+      final pin = info['pin']?.toString() ?? '';
+      if (link.isEmpty) throw StateError('Unavailable');
+      await Clipboard.setData(ClipboardData(text: link));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(pin.isNotEmpty ? 'Accept link copied! (Your PIN: $pin)' : 'Accept link copied!'),
+          backgroundColor: ApexColors.green,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not generate accept link right now.')),
+      );
+    }
+  }
+
+  Future<void> redeemLinkDialog() async {
+    final ctrl = TextEditingController();
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Open Accept Link'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: 'Paste accept link or dm_ token',
+            hintText: 'https://apex-resolve-one.vercel.app/invite/dm_…',
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Connect')),
+        ],
+      ),
+    );
+    if (submitted != true || ctrl.text.trim().isEmpty) return;
+    try {
+      final res = await ApexApiClient.redeemAcceptLink(ctrl.text.trim());
+      if (!mounted) return;
+      if (res['ok'] == true && res['peerId'] != null) {
+        final peerId = res['peerId'].toString();
+        final peerName = res['peerName']?.toString() ?? 'Member';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Connected with $peerName!'), backgroundColor: ApexColors.green),
+        );
+        await openChat(peerId, peerName);
+        loadUsers(searchCtrl.text.trim());
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(res['error']?.toString() ?? 'Invalid accept link.')),
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not redeem accept link.')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -236,6 +306,18 @@ class _UserDiscoveryScreenState extends State<UserDiscoveryScreen> {
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: () => Navigator.pop(context),
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Copy my accept link',
+            icon: const Icon(Icons.link_rounded),
+            onPressed: copyMyAcceptLink,
+          ),
+          TextButton.icon(
+            onPressed: redeemLinkDialog,
+            icon: const Icon(Icons.qr_code_scanner_rounded, size: 17),
+            label: const Text('Accept link'),
+          ),
+        ],
       ),
       body: ApexBackground(
         child: SafeArea(
@@ -371,10 +453,22 @@ class _UserDiscoveryScreenState extends State<UserDiscoveryScreen> {
                                         ),
                                       ),
                                       if (status == 'accepted')
-                                        FilledButton.tonalIcon(
-                                          onPressed: () => openChat(peerId, name),
-                                          icon: const Icon(Icons.chat_bubble_outline_rounded, size: 16),
-                                          label: const Text('Chat'),
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            if (NotificationService.instance.unreadForPath('/communication?peer=$peerId') > 0) ...[
+                                              ApexUnreadBadge(
+                                                count: NotificationService.instance.unreadForPath('/communication?peer=$peerId'),
+                                                compact: true,
+                                              ),
+                                              const SizedBox(width: 6),
+                                            ],
+                                            FilledButton.tonalIcon(
+                                              onPressed: () => openChat(peerId, name),
+                                              icon: const Icon(Icons.chat_bubble_outline_rounded, size: 16),
+                                              label: const Text('Chat'),
+                                            ),
+                                          ],
                                         )
                                       else if (incoming && status == 'pending')
                                         Row(

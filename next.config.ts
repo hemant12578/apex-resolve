@@ -1,3 +1,4 @@
 import type {NextConfig} from "next";
-const config:NextConfig={poweredByHeader:false,outputFileTracingRoot:process.cwd(),async headers(){return [{source:"/:path*",headers:[{key:"Referrer-Policy",value:"no-referrer"},{key:"X-Content-Type-Options",value:"nosniff"},{key:"X-Frame-Options",value:"DENY"}]}]},experimental:{serverActions:{bodySizeLimit:'5mb'}}};
+const BLOB_BASE="https://ytped3i4in3amdcz.public.blob.vercel-storage.com/downloads";
+const config:NextConfig={poweredByHeader:false,outputFileTracingRoot:process.cwd(),async headers(){return [{source:"/:path*",headers:[{key:"Referrer-Policy",value:"no-referrer"},{key:"X-Content-Type-Options",value:"nosniff"},{key:"X-Frame-Options",value:"DENY"}]}]},async redirects(){return [{source:"/downloads/apex-resolve.apk",destination:`${BLOB_BASE}/apex-resolve.apk?download=1`,permanent:false},{source:"/downloads/apex-resolve-ios.zip",destination:`${BLOB_BASE}/apex-resolve-ios.zip?download=1`,permanent:false},{source:"/submission/apex-resolve-android.apk",destination:`${BLOB_BASE}/apex-resolve.apk?download=1`,permanent:false}]},experimental:{serverActions:{bodySizeLimit:'5mb'}}};
 export default config;

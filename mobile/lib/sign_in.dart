@@ -115,26 +115,6 @@ class _SignInState extends State<SignIn> {
                 password: password.text,
               );
       final user = credentials.user!;
-      final isDemoAccount = user.email != null &&
-          (user.email!.endsWith('@apexresolve.com') ||
-              user.email == 'demo@apexresolve.com' ||
-              user.email == 'test@apexresolve.com');
-      if (!user.emailVerified && !isDemoAccount) {
-        if (signup && chosen.isNotEmpty) {
-          await user.updateDisplayName(chosen);
-        }
-        await user.sendEmailVerification();
-        await auth.signOut();
-        if (mounted) {
-          setState(() {
-            signup = false;
-            feedbackError = false;
-            feedback =
-                'Account created. Verify ${user.email ?? 'your email'}, then sign in.';
-          });
-        }
-        return;
-      }
       final name =
           chosen.isNotEmpty
               ? chosen

@@ -9,6 +9,7 @@ import {notFound} from 'next/navigation';
 import RoomChat from '@/components/RoomChat';
 import {RoomTranscriptProvider} from '@/components/RoomTranscript';
 import ChatInfoToggle, {ChatShell} from '@/components/ChatInfoToggle';
+import {PeopleAcceptLinkBar, SectionUnreadBadge, UnreadBadge} from '@/components/ChatAlerts';
 import {rows,session,storageAdmin} from '@/lib/db';
 
 type Search = {contact?:string;room?:string;peer?:string;tab?:string;q?:string;notice?:string;page?:string};
@@ -73,7 +74,8 @@ export default async function Communication({searchParams}:{searchParams:Promise
     if(term)groups=groups.ilike('name','%'+term.replace(/[\\%_]/g,'\\$&')+'%');
     return rows(await groups.range(offset,offset+pageSize)).map(group=>({id:group.id,title:group.name,status:'Group chat',updated_at:null,room_context:[]}));
   }
-  const [directory,rooms,active,person,profile,pulse]=await Promise.all([
+  const [allContacts,directory,rooms,active,person,profile,pulse]=await Promise.all([
+    people?contactList():Promise.resolve([]),
     loadMembers(),
     loadRooms(),
     room?client.from('issues').select('id,title,workspace_id,status,priority').eq('id',room).maybeSingle():null,
@@ -81,6 +83,7 @@ export default async function Communication({searchParams}:{searchParams:Promise
     client.from('profiles').select('display_name').eq('id',user.id).maybeSingle(),
     client.from('issues').select('id,title,status,updated_at').order('updated_at',{ascending:false}).limit(8)
   ]);
+  const contactChannels=new Map(allContacts.filter(c=>c.status==='accepted'&&c.id).map(c=>[c.peer,'d'+c.id.replaceAll('-','')]));
   if(active?.error)throw new Error('Could not load this conversation.');
   if(room&&!active?.data)notFound();
   if(peer&&(!person?.data||peer===user.id))notFound();
@@ -94,11 +97,11 @@ export default async function Communication({searchParams}:{searchParams:Promise
   const memberNames=Object.fromEntries(roster.map(m=>['u'+m.user_id.replaceAll('-',''),(Array.isArray(m.profiles)?m.profiles[0]:m.profiles)?.display_name||'Member']));
   const canCreate=membership?.data && membership.data.role!=='guest';
   const list=(people?directory.slice(0,pageSize).map(item=>({
-    id:item.id,name:item.display_name,
+    id:item.id,channelId:contactChannels.get(item.id)||'',name:item.display_name,
     subtitle:chats?'Private conversation · tap to open':memberHandle(item.id,item.display_name),
     updated_at:null as string|null,badge:'',href:link(current,item.id),person:true,hot:false
   })):rooms.slice(0,pageSize).map(item=>({
-    id:item.id,name:item.title,
+    id:item.id,channelId:(communities?'c':'i')+item.id.replaceAll('-',''),name:item.title,
     subtitle:communities?'Community · group chat':(item.room_context?.[0]?.body||item.status.replaceAll('_',' ').toLowerCase()),
     updated_at:item.updated_at as string|null,
     badge:!communities&&item.status==='PENDING_VERIFICATION'?'Review':!communities&&item.status==='OPEN'?'Open':'',
@@ -129,9 +132,9 @@ export default async function Communication({searchParams}:{searchParams:Promise
           <button type="submit" aria-label="Search"><SearchIcon size={16}/></button>
         </form>
         <nav className="wa-filters" aria-label="Inbox sections">
-          <Link href="/communication?tab=chats" aria-current={chats?'page':undefined}><MessagesSquare size={15}/> Chats</Link>
-          <Link href="/communication?tab=groups" aria-current={communities?'page':undefined}><Users size={15}/> Groups</Link>
-          <Link href="/communication?tab=rooms" aria-current={section==='rooms'?'page':undefined}><Hash size={15}/> Rooms</Link>
+          <Link href="/communication?tab=chats" aria-current={chats?'page':undefined}><MessagesSquare size={15}/> Chats <SectionUnreadBadge section="dm"/></Link>
+          <Link href="/communication?tab=groups" aria-current={communities?'page':undefined}><Users size={15}/> Groups <SectionUnreadBadge section="group"/></Link>
+          <Link href="/communication?tab=rooms" aria-current={section==='rooms'?'page':undefined}><Hash size={15}/> Rooms <SectionUnreadBadge section="room"/></Link>
           <Link href="/communication?tab=people" aria-current={people&&!chats?'page':undefined}><AtSign size={15}/> People</Link>
         </nav>
         <nav className="wa-pulse" aria-label="Workspace pulse">
@@ -139,7 +142,7 @@ export default async function Communication({searchParams}:{searchParams:Promise
           {pulseRooms.map(item=><Link href={'/communication?tab=rooms&room='+item.id} className="wa-pulse-item" key={item.id}><span className="wa-ring" data-state={item.status}><span className="wa-avatar">#</span></span><small>{item.title}</small></Link>)}
         </nav>
         <div className="wa-list-scroll">
-          {people&&<ContactRequests/>}
+          {people&&<><PeopleAcceptLinkBar/><ContactRequests/></>}
           <nav aria-label="Conversations" className="wa-chat-list">
             {list.map(item=>{
               const selected=item.person?peer===item.id:room===item.id;
@@ -147,7 +150,7 @@ export default async function Communication({searchParams}:{searchParams:Promise
                 <span className={`wa-ring${item.hot?' is-hot':''}`} data-state={item.person?'person':undefined} aria-hidden="true"><span className="wa-avatar" style={item.person||communities?avatarStyle(item.id):undefined}>{item.person||communities?item.name.slice(0,1).toUpperCase():'#'}</span></span>
                 <span className="wa-chat-main">
                   <span className="wa-chat-top"><strong>{item.name}</strong>{item.updated_at&&<time dateTime={item.updated_at}>{shortTime(item.updated_at)}</time>}</span>
-                  <span className="wa-chat-bottom"><span className="wa-preview">{item.subtitle}</span>{item.badge&&<span className="wa-badge">{item.badge}</span>}{item.hot&&!item.badge&&<span className="wa-hot"><Flame size={11}/> Hot</span>}</span>
+                  <span className="wa-chat-bottom"><span className="wa-preview">{item.subtitle}</span><UnreadBadge channelId={item.channelId}/>{item.badge&&<span className="wa-badge">{item.badge}</span>}{item.hot&&!item.badge&&<span className="wa-hot"><Flame size={11}/> Hot</span>}</span>
                 </span>
               </Link>;
             })}

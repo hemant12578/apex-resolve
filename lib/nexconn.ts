@@ -53,9 +53,49 @@ export async function dismissCommunity(id:string) {
   }
 }
 
-export async function openDirect(sender:string,contactId:string,name:string) {
-  return openGroup(sender,'d'+contactId.replaceAll('-',''),'Private conversation',name);
+export async function ensureDirectPairJoined(contactId:string,userA:string,nameA:string,userB:string,nameB:string) {
+  const channelId='d'+contactId.replaceAll('-','');
+  const idA=chatUserForProfile(userA), idB=chatUserForProfile(userB);
+  await ensureClosedGroup(channelId,'Private conversation');
+  await Promise.allSettled([issueToken(idA,nameA||'Member'), issueToken(idB,nameB||'Member')]);
+  try {
+    await call('group-channel/join',{channelId,userIds:[idA,idB]},[25412]);
+  } catch {
+    await Promise.allSettled([
+      call('group-channel/join',{channelId,userIds:[idA]},[25412]),
+      call('group-channel/join',{channelId,userIds:[idB]},[25412]),
+    ]);
+  }
+  return channelId;
 }
+
+export async function openDirect(sender:string,contactId:string,name:string,peerId?:string,peerName?:string) {
+  const channelId='d'+contactId.replaceAll('-','');
+  const {region,appKey}=chatConfig();
+  const userId=chatUserForProfile(sender);
+  const [,token]=await Promise.all([ensureClosedGroup(channelId,'Private conversation'),issueToken(userId,name)]);
+  if (peerId) {
+    const peerChatId=chatUserForProfile(peerId);
+    await issueToken(peerChatId,peerName||'Member').catch(()=>{});
+    try {
+      await call('group-channel/join',{channelId,userIds:[userId,peerChatId]},[25412]);
+    } catch {
+      await call('group-channel/join',{channelId,userIds:[userId]},[25412]);
+      await call('group-channel/join',{channelId,userIds:[peerChatId]},[25412]).catch(()=>{});
+    }
+  } else {
+    await call('group-channel/join',{channelId,userIds:[userId]},[25412]);
+  }
+  return {region,appKey,userId,channelId,token};
+}
+
+export async function openInboxSession(userUUID:string,name:string) {
+  const {region,appKey}=chatConfig();
+  const userId=chatUserForProfile(userUUID);
+  const token=await issueToken(userId,name||'Member');
+  return {region,appKey,userId,token};
+}
+
 export async function openGroup(sender:string,channelId:string,title:string,name:string){
   const {region,appKey}=chatConfig();
   const userId=chatUserForProfile(sender);
@@ -78,6 +118,37 @@ export async function openRoom(issue:{id:string; title:string; channel_id:string
   await call('group-channel/join',{channelId,userIds:[userId]},[25412]);
   return { token, userId, channelId, region, appKey };
 }
+export async function syncDirectPairByIds(userA:string,userB:string,contactId:string) {
+  const {data:profiles}=await storageAdmin().from('profiles').select('id,display_name').in('id',[userA,userB]);
+  const names=new Map((profiles||[]).map(p=>[p.id,p.display_name||'Member']));
+  return ensureDirectPairJoined(contactId,userA,names.get(userA)||'Member',userB,names.get(userB)||'Member');
+}
+
+export async function acceptDirectByUsers(redeemerId:string,ownerId:string) {
+  if(redeemerId===ownerId) throw new Error('This accept link belongs to your own account.');
+  const admin=storageAdmin();
+  const {data:ownerProfile}=await admin.from('profiles').select('id,display_name').eq('id',ownerId).maybeSingle();
+  if(!ownerProfile) throw new Error('Member account is no longer available.');
+  const pairFilter=`and(sender.eq.${redeemerId},recipient.eq.${ownerId}),and(sender.eq.${ownerId},recipient.eq.${redeemerId})`;
+  let {data:existing}=await admin.from('contact_requests').select('id,status').or(pairFilter).maybeSingle();
+  if(!existing) {
+    const {data:inserted,error}=await admin.from('contact_requests').insert({sender:redeemerId,recipient:ownerId,status:'accepted'}).select('id,status').maybeSingle();
+    if(error || !inserted) {
+      const retry=await admin.from('contact_requests').select('id,status').or(pairFilter).maybeSingle();
+      existing=retry.data;
+    } else {
+      existing=inserted;
+    }
+  }
+  if(!existing) throw new Error('Could not open direct chat.');
+  if(existing.status!=='accepted') {
+    const {error:upErr}=await admin.from('contact_requests').update({status:'accepted'}).eq('id',existing.id);
+    if(upErr) throw new Error('Could not accept chat link.');
+  }
+  const channelId=await syncDirectPairByIds(redeemerId,ownerId,existing.id).catch(()=>'d'+existing!.id.replaceAll('-',''));
+  return {contactId:existing.id,channelId,peerId:ownerId,peerName:ownerProfile.display_name||'Team member'};
+}
+
 export async function publishEvents(issueId:string|null) {
   const admin = storageAdmin(), lease = randomUUID();
   const {data,error} = await admin.rpc('claim_chat_events',{p_issue:issueId,p_lease:lease});

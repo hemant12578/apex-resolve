@@ -3,14 +3,21 @@ package com.apexresolve.app
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.webkit.CookieManager
+import android.webkit.MimeTypeMap
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.io.FileOutputStream
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 import org.json.JSONObject
@@ -61,6 +68,16 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     result.success(true)
+                    return@setMethodCallHandler
+                }
+                "downloadMedia" -> {
+                    val rawUrl = call.argument<String>("url") ?: ""
+                    val rawName = call.argument<String>("fileName") ?: "apex_attachment"
+                    if (rawUrl.isBlank()) {
+                        result.error("DOWNLOAD", "Missing media URL.", null)
+                        return@setMethodCallHandler
+                    }
+                    downloadMediaToDevice(rawUrl, rawName, result)
                     return@setMethodCallHandler
                 }
             }
@@ -191,10 +208,93 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun downloadMediaToDevice(rawUrl: String, rawName: String, result: MethodChannel.Result) {
+        val safeName = rawName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "apex_file" }
+        val resolvedUrl = if (rawUrl.startsWith("/")) origin + rawUrl else rawUrl
+        val cookieManager = CookieManager.getInstance()
+        val prefs = getSharedPreferences("apex_cookies", Context.MODE_PRIVATE)
+        val cookies = cookieManager.getCookie(origin) ?: prefs.getString("session_cookies", null)
+
+        Thread {
+            try {
+                var current = URL(resolvedUrl)
+                var hops = 0
+                var conn: HttpsURLConnection
+                while (true) {
+                    conn = current.openConnection() as HttpsURLConnection
+                    conn.instanceFollowRedirects = false
+                    conn.connectTimeout = 15000
+                    conn.readTimeout = 30000
+                    if (current.host == URL(origin).host && !cookies.isNullOrBlank()) {
+                        conn.setRequestProperty("Cookie", cookies)
+                    }
+                    val code = conn.responseCode
+                    if (code in 300..399 && hops < 5) {
+                        val loc = conn.getHeaderField("Location")
+                        conn.disconnect()
+                        if (loc.isNullOrBlank()) throw Exception("Invalid redirect")
+                        current = URL(current, loc)
+                        hops++
+                        continue
+                    }
+                    if (code !in 200..299) {
+                        conn.disconnect()
+                        throw Exception("Download failed (HTTP $code)")
+                    }
+                    break
+                }
+
+                val ext = safeName.substringAfterLast('.', "").lowercase()
+                val mime = conn.contentType?.substringBefore(';')?.trim()
+                    ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                    ?: "application/octet-stream"
+                val bytes = conn.inputStream.use { it.readBytes() }
+                conn.disconnect()
+
+                val finalName = if (safeName.contains('.')) safeName else {
+                    val guessedExt = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+                    if (!guessedExt.isNullOrBlank()) "$safeName.$guessedExt" else safeName
+                }
+
+                val isImage = mime.startsWith("image/")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, finalName)
+                        put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                        put(
+                            MediaStore.MediaColumns.RELATIVE_PATH,
+                            if (isImage) "${Environment.DIRECTORY_PICTURES}/Apex Resolve" else Environment.DIRECTORY_DOWNLOADS
+                        )
+                    }
+                    val uri = if (isImage) {
+                        contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    } else {
+                        contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    } ?: throw Exception("Could not create media destination")
+                    contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                } else {
+                    val dir = Environment.getExternalStoragePublicDirectory(
+                        if (isImage) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_DOWNLOADS
+                    )
+                    if (!dir.exists()) dir.mkdirs()
+                    val out = File(dir, finalName)
+                    FileOutputStream(out).use { it.write(bytes) }
+                    MediaScannerConnection.scanFile(this, arrayOf(out.absolutePath), arrayOf(mime), null)
+                }
+
+                runOnUiThread { result.success(finalName) }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    result.error("DOWNLOAD", e.message ?: "Could not save attachment.", null)
+                }
+            }
+        }.start()
+    }
+
     private fun showSystemNotification(title: String, body: String, notifId: Int) {
         try {
             val intent = Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
             val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE

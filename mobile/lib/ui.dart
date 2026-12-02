@@ -491,17 +491,60 @@ class ApexCard extends StatelessWidget {
   }
 }
 
+class ApexUnreadBadge extends StatelessWidget {
+  const ApexUnreadBadge({super.key, required this.count, this.compact = false});
+
+  final int count;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    if (count <= 0) return const SizedBox.shrink();
+    final label = count > 99 ? '99+' : '$count';
+    return Container(
+      constraints: BoxConstraints(
+        minWidth: compact ? 18 : 22,
+        minHeight: compact ? 18 : 22,
+      ),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 5 : 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: const Color(0xFF25D366),
+        borderRadius: BorderRadius.circular(999),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF25D366).withValues(alpha: .35),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        label,
+        style: TextStyle(
+          color: const Color(0xFF052E16),
+          fontSize: compact ? 9.5 : 11,
+          fontWeight: FontWeight.w800,
+          height: 1,
+        ),
+      ),
+    );
+  }
+}
+
 class ApexEntryTile extends StatelessWidget {
   const ApexEntryTile({
     super.key,
     required this.entry,
     required this.onTap,
     this.showChevron = true,
+    this.unreadCount = 0,
   });
 
   final ApexEntry entry;
   final VoidCallback onTap;
   final bool showChevron;
+  final int unreadCount;
 
   @override
   Widget build(BuildContext context) {
@@ -530,7 +573,7 @@ class ApexEntryTile extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontSize: 14.5,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: unreadCount > 0 ? FontWeight.w800 : FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -539,7 +582,10 @@ class ApexEntryTile extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+                    color: unreadCount > 0
+                        ? const Color(0xFF25D366)
+                        : theme.colorScheme.onSurfaceVariant,
+                    fontWeight: unreadCount > 0 ? FontWeight.w600 : FontWeight.normal,
                     fontSize: 12,
                   ),
                 ),
@@ -547,6 +593,10 @@ class ApexEntryTile extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
+          if (unreadCount > 0) ...[
+            ApexUnreadBadge(count: unreadCount),
+            const SizedBox(width: 6),
+          ],
           if (entry.isIssue)
             ApexStatusPill(status: entry.status, compact: true)
           else if (showChevron)
@@ -689,10 +739,12 @@ class ApexNavBar extends StatelessWidget {
     super.key,
     required this.index,
     required this.onTap,
+    this.chatsBadgeCount = 0,
   });
 
   final int index;
   final ValueChanged<int> onTap;
+  final int chatsBadgeCount;
 
   static const items = [
     (Icons.explore_outlined, Icons.explore_rounded, 'Explore'),
@@ -742,13 +794,27 @@ class ApexNavBar extends StatelessWidget {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          i == index ? item.$2 : item.$1,
-                          size: 21,
-                          color:
-                              i == index
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.onSurfaceVariant,
+                        Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Icon(
+                              i == index ? item.$2 : item.$1,
+                              size: 21,
+                              color:
+                                  i == index
+                                      ? theme.colorScheme.primary
+                                      : theme.colorScheme.onSurfaceVariant,
+                            ),
+                            if (i == 1 && chatsBadgeCount > 0)
+                              Positioned(
+                                right: -10,
+                                top: -6,
+                                child: ApexUnreadBadge(
+                                  count: chatsBadgeCount,
+                                  compact: true,
+                                ),
+                              ),
+                          ],
                         ),
                         const SizedBox(height: 2),
                         Text(

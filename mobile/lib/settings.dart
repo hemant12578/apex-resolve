@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'api_client.dart';
+import 'notification_service.dart';
 import 'profile_screen.dart';
 import 'session.dart';
 import 'theme.dart';
@@ -41,9 +43,118 @@ class _SettingsScreenState extends State<SettingsScreen> {
       }
       return;
     }
+    await NotificationService.instance.resetForSignOut();
     ApexSession.clear();
     ApexSession.expire();
     if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);
+  }
+
+  Future<void> openContactIdentitySheet() async {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()),
+    );
+    Map<String, dynamic> info = {};
+    try {
+      info = await ApexApiClient.getContactIdentity();
+    } catch (_) {}
+    if (!mounted) return;
+    Navigator.of(context, rootNavigator: true).pop();
+    final pin = info['pin']?.toString() ?? '';
+    final link = info['acceptUrl']?.toString() ?? '';
+    if (pin.isEmpty && link.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not load chat PIN & accept link.')),
+      );
+      return;
+    }
+    var revealPin = false;
+    await showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Chat PIN & Accept Link',
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Share your Contact PIN or 1-tap accept link so teammates can unlock and message you immediately.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                if (pin.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  ApexCard(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('YOUR CONTACT PIN', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700)),
+                              const SizedBox(height: 3),
+                              Text(
+                                revealPin ? pin : '•••• •••• ••••',
+                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: 1.4),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: revealPin ? 'Hide PIN' : 'Show PIN',
+                          icon: Icon(revealPin ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+                          onPressed: () => setSheetState(() => revealPin = !revealPin),
+                        ),
+                        FilledButton.tonalIcon(
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: pin));
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Contact PIN copied!')),
+                            );
+                          },
+                          icon: const Icon(Icons.copy_rounded, size: 16),
+                          label: const Text('Copy'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                if (link.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: link));
+                        Navigator.pop(ctx);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('1-tap Accept Link copied!')),
+                        );
+                      },
+                      icon: const Icon(Icons.link_rounded),
+                      label: const Text('Copy 1-Tap Accept Link'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> openProfile() async {
@@ -277,6 +388,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             title: 'Account and profile',
                             subtitle: 'Display name, handle and avatar',
                             onTap: openProfile,
+                          ),
+                          _SettingsTile(
+                            icon: Icons.pin_outlined,
+                            title: 'Chat PIN & Accept Link',
+                            subtitle: 'Share your private PIN or 1-tap connect link',
+                            onTap: openContactIdentitySheet,
                           ),
                           _SettingsTile(
                             icon: Icons.groups_rounded,

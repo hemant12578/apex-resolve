@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:ai_nexconn_chat_plugin/ai_nexconn_chat_plugin.dart' as nc;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -49,9 +48,11 @@ class _HomeState extends State<Home> {
     load();
     final isTest = WidgetsBinding.instance.runtimeType.toString().contains('Test');
     if (!isTest) {
+      NotificationService.instance.connectGlobalChat();
       _checkIncomingRequests();
       _notifPollTimer = Timer.periodic(const Duration(seconds: 15), (_) {
         _checkIncomingRequests();
+        NotificationService.instance.connectGlobalChat();
       });
     }
   }
@@ -251,7 +252,6 @@ class _HomeState extends State<Home> {
                 ),
           ),
         );
-        if (nc.NCEngine.isInitialized) await nc.NCEngine.disconnect();
         if (mounted) await load();
         return;
       }
@@ -340,7 +340,11 @@ class _HomeState extends State<Home> {
         child: RefreshIndicator(onRefresh: load, child: _content(context)),
       ),
     ),
-    bottomNavigationBar: ApexNavBar(index: 0, onTap: _nav),
+    bottomNavigationBar: ApexNavBar(
+      index: 0,
+      onTap: _nav,
+      chatsBadgeCount: NotificationService.instance.totalChatUnread,
+    ),
   );
 
   Widget _content(BuildContext context) {
@@ -724,6 +728,7 @@ class _HomeState extends State<Home> {
                 separatorBuilder: (_, _) => const SizedBox(width: 14),
                 itemBuilder: (context, index) {
                   final entry = workspace.pulse[index];
+                  final unread = NotificationService.instance.unreadForEntry(entry);
                   return GestureDetector(
                     onTap:
                         () => open(entry.path, threadTitle: entry.title),
@@ -731,11 +736,25 @@ class _HomeState extends State<Home> {
                       width: 64,
                       child: Column(
                         children: [
-                          ApexAvatar(
-                            initials: entry.initials,
-                            seed: entry.seed,
-                            size: 58,
-                            ring: true,
+                          Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              ApexAvatar(
+                                initials: entry.initials,
+                                seed: entry.seed,
+                                size: 58,
+                                ring: true,
+                              ),
+                              if (unread > 0)
+                                Positioned(
+                                  right: -4,
+                                  top: -4,
+                                  child: ApexUnreadBadge(
+                                    count: unread,
+                                    compact: true,
+                                  ),
+                                ),
+                            ],
                           ),
                           const SizedBox(height: 6),
                           Text(
@@ -775,6 +794,7 @@ class _HomeState extends State<Home> {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: ApexEntryTile(
                   entry: issue,
+                  unreadCount: NotificationService.instance.unreadForEntry(issue),
                   onTap: () => open(issue.path, threadTitle: issue.title),
                 ),
               ),

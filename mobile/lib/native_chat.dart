@@ -156,6 +156,9 @@ class _NativeChatState extends State<NativeChat> {
   void initState() {
     super.initState();
     ThemeController.global.addListener(_onThemeChanged);
+    final cid = channel.channelIdentifier.channelId;
+    NotificationService.instance.activeChannelId = cid;
+    unawaited(NotificationService.instance.markChannelRead(cid));
     _loadCachedMessages();
     startup = connect();
   }
@@ -232,6 +235,9 @@ class _NativeChatState extends State<NativeChat> {
       _persistTimer?.cancel();
       unawaited(_persistMessages());
     }
+    if (NotificationService.instance.activeChannelId == channel.channelIdentifier.channelId) {
+      NotificationService.instance.activeChannelId = null;
+    }
     ThemeController.global.removeListener(_onThemeChanged);
     nc.NCEngine.removeMessageHandler('apex.thread');
     draft.dispose();
@@ -304,17 +310,7 @@ class _NativeChatState extends State<NativeChat> {
         } catch (_) {}
       }
 
-      if (!nc.NCEngine.isInitialized) {
-        await nc.NCEngine.initialize(
-          nc.InitParams(
-            appKey: session['appKey'],
-            areaCode: nc.AreaCode.values.byName(
-              (session['region'] as String).toLowerCase(),
-            ),
-            enablePush: false,
-          ),
-        );
-      }
+      await NotificationService.instance.ensureConnected(session);
       if (!mounted) return;
       nc.NCEngine.addMessageHandler(
         'apex.thread',
@@ -325,37 +321,28 @@ class _NativeChatState extends State<NativeChat> {
             final item = ChatMessageItem.fromNcMessage(e.message, userId);
             final newMessage = item.messageId.isNotEmpty && !messages.containsKey(item.messageId);
             setState(() => merge(e.message));
+            unawaited(NotificationService.instance.markChannelRead(channel.channelIdentifier.channelId));
             if (newMessage && e.offline != true && item.senderUserId != userId &&
                 !item.text.startsWith('[React:')) {
-              unawaited(NotificationService.instance.addNotification(
-                title: widget.title,
-                body: 'You received a new message.',
-                type: NotificationType.chatMessage,
-                eventId: 'chat:${e.message.channelId}:${item.messageId}',
-              ));
+              final lifecycle = WidgetsBinding.instance.lifecycleState;
+              if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
+                unawaited(NotificationService.instance.addNotification(
+                  title: widget.title,
+                  body: item.text.startsWith('[Media:image|') ? 'Photo attachment' : 'You received a new message.',
+                  type: NotificationType.chatMessage,
+                  eventId: 'chat:${e.message.channelId}:${item.messageId}',
+                ));
+              }
             }
           },
         ),
       );
-      final ready = Completer<void>();
-      await nc.NCEngine.connect(
-        nc.ConnectParams(token: session['token'], timeout: 15),
-        (id, error) {
-          if (ready.isCompleted) return;
-          if (id == session['userId'] && (error?.code ?? 0) == 0) {
-            ready.complete();
-          } else {
-            ready.completeError(StateError('Connection failed'));
-          }
-        },
-      );
-      await ready.future.timeout(const Duration(seconds: 18));
-      if (!mounted) return;
       setState(() {
         connected = true;
         status = 'Connected';
       });
       await loadHistory();
+      unawaited(NotificationService.instance.markChannelRead(channel.channelIdentifier.channelId));
     } catch (_) {
       // If initial connection failed and we haven't refreshed token yet, attempt one fresh token refresh
       if (!refreshSession && mounted) {
@@ -698,7 +685,39 @@ class _NativeChatState extends State<NativeChat> {
     );
   }
 
+  Future<void> _downloadMedia(String url, String fileName) async {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Downloading $fileName…')),
+      );
+    }
+    try {
+      final saved = await ApexApiClient.downloadMedia(url: url, fileName: fileName);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Saved ${saved ?? fileName} to device'),
+          backgroundColor: ApexColors.green,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not save attachment: $e')),
+      );
+    }
+  }
+
   void showMessageOptions(ChatMessageItem m, String body, bool mine) {
+    String? mediaUrl;
+    String? mediaName;
+    if (body.startsWith('[Media:') && body.endsWith(']')) {
+      final parts = body.substring(7, body.length - 1).split('|');
+      if (parts.length >= 3) {
+        mediaName = parts[1];
+        mediaUrl = parts.sublist(2).join('|');
+      }
+    }
     showModalBottomSheet(
       context: context,
       shape: const RoundedRectangleBorder(
@@ -732,6 +751,15 @@ class _NativeChatState extends State<NativeChat> {
                 ),
               ),
               const Divider(),
+              if (mediaUrl != null && mediaUrl.isNotEmpty)
+                ListTile(
+                  leading: const Icon(Icons.download_rounded, color: ApexColors.green),
+                  title: const Text('Download image / attachment'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _downloadMedia(mediaUrl!, mediaName ?? 'attachment');
+                  },
+                ),
               ListTile(
                 leading: const Icon(Icons.reply_rounded),
                 title: const Text('Reply to message'),
@@ -993,6 +1021,7 @@ class _NativeChatState extends State<NativeChat> {
                                 onReactionTap: (e) {
                                   if (m.messageId.isNotEmpty) addReaction(m.messageId, e);
                                 },
+                                onDownloadMedia: (url, name) => _downloadMedia(url, name),
                               ),
                             ],
                           );
@@ -1142,6 +1171,7 @@ class _ChatBubbleV2 extends StatelessWidget {
     this.reactions,
     required this.onLongPress,
     required this.onReactionTap,
+    required this.onDownloadMedia,
   });
 
   final String? messageId;
@@ -1151,6 +1181,7 @@ class _ChatBubbleV2 extends StatelessWidget {
   final Map<String, int>? reactions;
   final VoidCallback onLongPress;
   final Function(String) onReactionTap;
+  final void Function(String url, String name) onDownloadMedia;
 
   @override
   Widget build(BuildContext context) {
@@ -1390,59 +1421,121 @@ class _ChatBubbleV2 extends StatelessWidget {
                   ],
                   if (isMedia) ...[
                     if (mediaType == 'image' && mediaUrl.isNotEmpty) ...[
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(10),
-                        child: GestureDetector(
-                          onTap: () {
-                            showDialog(
-                              context: context,
-                              builder: (_) => Dialog(
-                                backgroundColor: Colors.transparent,
-                                insetPadding: const EdgeInsets.all(12),
-                                child: InteractiveViewer(
-                                  child: Image.network(mediaUrl),
+                      Stack(
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: GestureDetector(
+                              onTap: () {
+                                showDialog(
+                                  context: context,
+                                  builder: (dlgCtx) => Dialog(
+                                    backgroundColor: Colors.black87,
+                                    insetPadding: const EdgeInsets.all(12),
+                                    child: Stack(
+                                      children: [
+                                        InteractiveViewer(
+                                          child: Center(child: Image.network(mediaUrl)),
+                                        ),
+                                        Positioned(
+                                          top: 8,
+                                          right: 8,
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              FilledButton.icon(
+                                                onPressed: () {
+                                                  Navigator.pop(dlgCtx);
+                                                  onDownloadMedia(mediaUrl, mediaName);
+                                                },
+                                                icon: const Icon(Icons.download_rounded, size: 16),
+                                                label: const Text('Download'),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              IconButton(
+                                                onPressed: () => Navigator.pop(dlgCtx),
+                                                icon: const Icon(Icons.close_rounded, color: Colors.white),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(maxHeight: 220),
+                                child: Image.network(
+                                  mediaUrl,
+                                  fit: BoxFit.cover,
+                                  loadingBuilder: (_, child, prog) =>
+                                      prog == null ? child : const Center(child: CircularProgressIndicator()),
+                                  errorBuilder: (context, error, stackTrace) => const Icon(Icons.broken_image),
                                 ),
                               ),
-                            );
-                          },
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxHeight: 220),
-                            child: Image.network(
-                              mediaUrl,
-                              fit: BoxFit.cover,
-                              loadingBuilder: (_, child, prog) =>
-                                  prog == null ? child : const Center(child: CircularProgressIndicator()),
-                              errorBuilder: (context, error, stackTrace) => const Icon(Icons.broken_image),
                             ),
                           ),
-                        ),
+                          Positioned(
+                            right: 6,
+                            bottom: 6,
+                            child: Material(
+                              color: Colors.black.withValues(alpha: 0.65),
+                              shape: const CircleBorder(),
+                              child: InkWell(
+                                customBorder: const CircleBorder(),
+                                onTap: () => onDownloadMedia(mediaUrl, mediaName),
+                                child: const Padding(
+                                  padding: EdgeInsets.all(7),
+                                  child: Icon(Icons.download_rounded, color: Colors.white, size: 18),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 4),
                     ] else ...[
-                      InkWell(
-                        onTap: () => launchUrl(Uri.parse(mediaUrl), mode: LaunchMode.externalApplication),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              mediaType == 'video' ? Icons.videocam : Icons.insert_drive_file,
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          InkWell(
+                            onTap: () => launchUrl(Uri.parse(mediaUrl), mode: LaunchMode.externalApplication),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  mediaType == 'video' ? Icons.videocam : Icons.insert_drive_file,
+                                  color: mine ? Colors.white : ApexColors.coral,
+                                ),
+                                const SizedBox(width: 8),
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(maxWidth: 160),
+                                  child: Text(
+                                    mediaName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: mine ? Colors.white : theme.colorScheme.onSurface,
+                                      decoration: TextDecoration.underline,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Download',
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(
+                              Icons.download_rounded,
+                              size: 18,
                               color: mine ? Colors.white : ApexColors.coral,
                             ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                mediaName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: mine ? Colors.white : theme.colorScheme.onSurface,
-                                  decoration: TextDecoration.underline,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                            onPressed: () => onDownloadMedia(mediaUrl, mediaName),
+                          ),
+                        ],
                       ),
                     ],
                   ] else ...[

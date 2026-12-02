@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'data.dart';
+import 'notification_service.dart';
 import 'resolution_screens.dart';
 import 'user_discovery.dart';
 import 'ui.dart';
@@ -23,12 +24,6 @@ class Directory extends StatefulWidget {
 
 class _DirectoryState extends State<Directory> {
   final search = TextEditingController();
-  @override
-  void dispose() {
-    search.dispose();
-    super.dispose();
-  }
-
   List<ApexEntry> items = [];
   String error = '', query = '', filter = 'All';
   bool loading = true, auth = false, opening = false;
@@ -36,7 +31,19 @@ class _DirectoryState extends State<Directory> {
   @override
   void initState() {
     super.initState();
+    NotificationService.instance.addListener(_onUnreadChanged);
     load();
+  }
+
+  void _onUnreadChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    NotificationService.instance.removeListener(_onUnreadChanged);
+    search.dispose();
+    super.dispose();
   }
 
   Future<void> load() async {
@@ -308,21 +315,34 @@ class _DirectoryState extends State<Directory> {
                                                           .outline,
                                             ),
                                           ),
-                                          child: Text(
-                                            option,
-                                            style: TextStyle(
-                                              fontSize: 11.5,
-                                              fontWeight:
-                                                  active
-                                                      ? FontWeight.w800
-                                                      : FontWeight.w600,
-                                              color:
-                                                  active
-                                                      ? theme
-                                                          .colorScheme
-                                                          .primary
-                                                      : muted,
-                                            ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                option,
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight:
+                                                      active
+                                                          ? FontWeight.w800
+                                                          : FontWeight.w600,
+                                                  color:
+                                                      active
+                                                          ? theme
+                                                              .colorScheme
+                                                              .primary
+                                                          : muted,
+                                                ),
+                                              ),
+                                              if (widget.section == 'chats' &&
+                                                  NotificationService.instance.unreadForFilter(option) > 0) ...[
+                                                const SizedBox(width: 5),
+                                                ApexUnreadBadge(
+                                                  count: NotificationService.instance.unreadForFilter(option),
+                                                  compact: true,
+                                                ),
+                                              ],
+                                            ],
                                           ),
                                         ),
                                       );
@@ -365,6 +385,7 @@ class _DirectoryState extends State<Directory> {
                                     padding: const EdgeInsets.only(bottom: 8),
                                     child: ApexEntryTile(
                                       entry: entry,
+                                      unreadCount: NotificationService.instance.unreadForEntry(entry),
                                       onTap:
                                           () => open(
                                             entry.path,

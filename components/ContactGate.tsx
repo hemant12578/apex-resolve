@@ -4,13 +4,33 @@ import Link from 'next/link';
 import {revalidatePath} from 'next/cache';
 import {memberHandle} from '@/lib/handles';
 import {session,storageAdmin} from '@/lib/db';
+import {checkPinAttempt, clearPinFailures, recordPinFailure} from '@/lib/contact-access';
+import {syncDirectPairByIds} from '@/lib/nexconn';
 import RoomChat from './RoomChat';
 import {RoomTranscriptProvider} from './RoomTranscript';
 
 async function act(form:FormData){
   'use server';
-  const {client}=await session(),peer=String(form.get('peer'));
-  const {data,error}=await client.rpc('contact_action',{peer,operation:form.get('operation'),supplied_pin:String(form.get('pin')||'')});
+  const {client,user}=await session(),peer=String(form.get('peer'));
+  const operation=String(form.get('operation')||'');
+  if(operation==='pin'){
+    const guard=checkPinAttempt(user.id,peer);
+    if(!guard.allowed){
+      const mins=Math.max(1,Math.ceil(guard.retryAfterSeconds/60));
+      revalidatePath('/communication');
+      redirect('/communication?tab=people&peer='+encodeURIComponent(peer)+'&notice=ratelimit&wait='+mins);
+    }
+  }
+  const {data,error}=await client.rpc('contact_action',{peer,operation,supplied_pin:String(form.get('pin')||'')});
+  if(data==='invalid'&&operation==='pin'){
+    recordPinFailure(user.id,peer);
+  }
+  if(data==='accepted'){
+    if(operation==='pin') clearPinFailures(user.id,peer);
+    const pairFilter=`and(sender.eq.${user.id},recipient.eq.${peer}),and(sender.eq.${peer},recipient.eq.${user.id})`;
+    const {data:contactRow}=await storageAdmin().from('contact_requests').select('id').or(pairFilter).maybeSingle();
+    if(contactRow?.id) await syncDirectPairByIds(user.id,peer,contactRow.id).catch(()=>{});
+  }
   revalidatePath('/communication');
   redirect('/communication?tab=people&peer='+encodeURIComponent(peer)+(error?'&notice=unavailable':data==='invalid'?'&notice=invalid':''));
 }
@@ -35,10 +55,10 @@ export async function ContactGate({peer,notice}:{peer:string;notice?:string}){
   }
   const incoming=data?.status==='pending'&&data.recipient===user.id;
   return <section className="stack"><h3>{incoming?'Incoming chat request':'Private conversation'}</h3>
-    <p>{incoming?'Accept to open a shared conversation.':'Enter their contact PIN or ask them to approve a chat.'}</p>
-    {notice&&<p role="alert">{notice==='invalid'?'That PIN did not match.':'Could not update the request.'}</p>}
+    <p>{incoming?'Accept to open a shared conversation for both of you.':'Unlock once with their contact PIN, send a message request, or open their accept link. Once unlocked by either side, both can message freely.'}</p>
+    {notice&&<p role="alert">{notice==='invalid'?'That PIN did not match.':notice==='ratelimit'?'Too many wrong PIN attempts. Wait a few minutes or send a message request.':'Could not update the request.'}</p>}
     <form action={act}><input type="hidden" name="peer" value={peer}/>
     {incoming?<><button name="operation" value="accept" className="btn btn-primary">Accept request</button> <button name="operation" value="decline" className="btn">Decline</button></>:<>
     <label>Contact PIN<input type="password" name="pin" autoComplete="off" maxLength={12}/></label><button name="operation" value="pin" className="btn btn-primary">Unlock chat</button>
-    {data?<p>{data.status==='pending'?'Request sent · Awaiting approval':'Request declined'}</p>:<button name="operation" value="request" className="btn">Send message request</button>}</>}</form></section>;
+    {data?<p>{data.status==='pending'?'Request sent · Awaiting approval':'Request declined · Unlock with PIN or ask for their accept link'}</p>:<button name="operation" value="request" className="btn">Send message request</button>}</>}</form></section>;
 }
